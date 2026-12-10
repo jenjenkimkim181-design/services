@@ -18,7 +18,7 @@ const defaults={
  },
  galleryCount:48,venueCapacity:100,menuImages:{},menuDescriptions:{}
 };
-let content=readLocal();content.menuImages=content.menuImages||{};content.menuDescriptions=content.menuDescriptions||{};let supa=null, session=null, recoveryMode=false, activeCategory=Object.keys(content.menu||{})[0]||'', galleryShown=12;
+let content=readLocal();content.menuImages=content.menuImages||{};content.menuDescriptions=content.menuDescriptions||{};let supa=null, session=null, recoveryMode=false, activeCategory=Object.keys(content.menu||{})[0]||'', galleryShown=12, activeGallery='event';
 const $=id=>document.getElementById(id);
 // Local browser storage is an optional cache, never a prerequisite for cloud access.
 function storageGet(key){try{return window.localStorage.getItem(key)}catch(error){console.warn('Local storage read unavailable:',error);return null}}
@@ -129,16 +129,46 @@ function activateDishFromEvent(e){
  e.preventDefault();openDishDescription(dish.dataset.dishName||dish.querySelector('figcaption,span')?.textContent||'');
 }
 
-// Only the cafe's JPG event photos are shown in the public gallery (original files 6–53).
-const GALLERY_PHOTOS=Array.from({length:48},(_,i)=>i+6);
-function renderGallery(){
- const total=GALLERY_PHOTOS.length;
- const shown=GALLERY_PHOTOS.slice(0,galleryShown);
- $('galleryGrid').innerHTML=shown.map(n=>{
-  const src=`event-gallery/${n}.jpg`;
-  return `<div class="gallery-tile"><img src="${src}" alt="Descanso event gallery photo" loading="lazy" onerror="this.remove()"><span class="placeholder">Photo coming soon</span></div>`;
- }).join('');
- $('loadMore').hidden=galleryShown>=total;
+// Each portfolio checks the 1–200 JPG range and keeps only files that load successfully.
+const GALLERY_PORTFOLIOS={
+ event:{folder:'event-gallery',label:'Event Gallery'},
+ halloween:{folder:'halloween',label:'Halloween'}
+};
+const galleryPhotoCache={event:null,halloween:null};
+async function getGalleryPhotos(key){
+ if(galleryPhotoCache[key])return galleryPhotoCache[key];
+ const folder=GALLERY_PORTFOLIOS[key].folder;
+ const checks=Array.from({length:200},(_,i)=>new Promise(resolve=>{
+  const image=new Image();
+  image.onload=()=>resolve({number:i+1,src:`${folder}/${i+1}.jpg`});
+  image.onerror=()=>resolve(null);
+  image.src=`${folder}/${i+1}.jpg`;
+ }));
+ const results=await Promise.all(checks);
+ galleryPhotoCache[key]=results.filter(Boolean);
+ return galleryPhotoCache[key];
+}
+async function renderGallery(){
+ const grid=$('galleryGrid'),button=$('loadMore'),label=$('galleryCountLabel');
+ const key=activeGallery,portfolio=GALLERY_PORTFOLIOS[key];
+ $('eventGalleryTab').classList.toggle('active',key==='event');
+ $('halloweenGalleryTab').classList.toggle('active',key==='halloween');
+ $('eventGalleryTab').setAttribute('aria-selected',String(key==='event'));
+ $('halloweenGalleryTab').setAttribute('aria-selected',String(key==='halloween'));
+ grid.innerHTML='<p class="gallery-loading">Loading photos…</p>';
+ button.hidden=true;
+ const photos=await getGalleryPhotos(key);
+ if(key!==activeGallery)return;
+ const visible=photos.slice(0,galleryShown);
+ grid.innerHTML=visible.map(photo=>`<div class="gallery-tile"><img src="${photo.src}" alt="${portfolio.label} photo ${photo.number}" loading="lazy"></div>`).join('');
+ label.textContent=photos.length?`${visible.length} of ${photos.length} photos`:'No photos have been uploaded yet.';
+ button.hidden=visible.length>=photos.length;
+}
+function switchGallery(key){
+ if(!GALLERY_PORTFOLIOS[key]||activeGallery===key)return;
+ activeGallery=key;
+ galleryShown=12;
+ renderGallery();
 }
 
 function renderIntroSettings(){
@@ -408,7 +438,9 @@ $('menuEditor').addEventListener('change',async e=>{
  }finally{input.disabled=false}
 });
 $('logoutButton').addEventListener('click',async()=>{if(supa)await supa.auth.signOut();session=null;updateAdminView()});
-$('loadMore').addEventListener('click',()=>{galleryShown=Math.min(galleryShown+12,GALLERY_PHOTOS.length);renderGallery()});
+$('loadMore').addEventListener('click',()=>{galleryShown+=12;renderGallery()});
+ $('eventGalleryTab').addEventListener('click',()=>switchGallery('event'));
+ $('halloweenGalleryTab').addEventListener('click',()=>switchGallery('halloween'));
 window.addEventListener('online',async()=>{status('Back online');if(session&&storageGet(PENDING_KEY)==='1')await pushCloud();else await pullCloud()});
 window.addEventListener('offline',()=>status('Offline · local content available',false));
 setupThemes();render();status(navigator.onLine?'Starting…':'Offline · local content available',navigator.onLine);
