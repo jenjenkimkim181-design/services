@@ -129,7 +129,7 @@ function activateDishFromEvent(e){
  e.preventDefault();openDishDescription(dish.dataset.dishName||dish.querySelector('figcaption,span')?.textContent||'');
 }
 
-// Each portfolio checks the 1–200 JPG range and keeps only files that load successfully.
+// Each portfolio checks numbered JPG files and supports both .jpg and .JPG.
 const GALLERY_PORTFOLIOS={
  event:{folder:'event-gallery',label:'Event Gallery'},
  halloween:{folder:'halloween',label:'Halloween'}
@@ -138,12 +138,18 @@ const galleryPhotoCache={event:null,halloween:null};
 async function getGalleryPhotos(key){
  if(galleryPhotoCache[key])return galleryPhotoCache[key];
  const folder=GALLERY_PORTFOLIOS[key].folder;
- const checks=Array.from({length:200},(_,i)=>new Promise(resolve=>{
-  const image=new Image();
-  image.onload=()=>resolve({number:i+1,src:`${folder}/${i+1}.jpg`});
-  image.onerror=()=>resolve(null);
-  image.src=`${folder}/${i+1}.jpg`;
- }));
+ const findPhoto=(number,extensions=['.jpg','.JPG'])=>new Promise(resolve=>{
+  const tryExtension=index=>{
+   if(index>=extensions.length){resolve(null);return;}
+   const src=`${folder}/${number}${extensions[index]}`;
+   const image=new Image();
+   image.onload=()=>resolve({number,src});
+   image.onerror=()=>tryExtension(index+1);
+   image.src=src;
+  };
+  tryExtension(0);
+ });
+ const checks=Array.from({length:200},(_,i)=>findPhoto(i+1));
  const results=await Promise.all(checks);
  galleryPhotoCache[key]=results.filter(Boolean);
  return galleryPhotoCache[key];
