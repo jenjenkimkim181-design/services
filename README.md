@@ -6,9 +6,9 @@ A separate, responsive website for presenting the cafe's event packages, buffet 
 - Home, event packages, buffet menu categories, event gallery, and venue information.
 - 51 themes: a new black-and-white default theme (theme 00) plus the original 50 coordinated themes. Themes 1–50 use `logos/1.png` through `logos/50.png`; theme 00 uses `logos/0.png`. The selected theme is stored on the current device.
 - Offline app shell using a service worker; open the website once while online before expecting offline access.
-- Local content cache and pending-change marker; the admin editor saves locally first and syncs after connection returns.
+- Website content is loaded from the shared Supabase record only. Only each visitor's preferred theme is stored locally; admin edits require a successful cloud save.
 - Supabase Auth admin sign-in and a single cloud content record.
-- 48 JPG gallery slots using the cafe's original photo filenames: `event-gallery/6.jpg` through `event-gallery/53.jpg`. No sample/stock photos are included.
+- Two independent portfolios (`event-gallery` and `halloween`) scan image numbers 1–200 and display only files that exist. Both `.jpg` and `.JPG` filename extensions are supported.
 
 ## Supabase setup
 The site is configured to use the new, separate Descanso Supabase project URL and publishable key supplied by the owner in `config.js`. A publishable key is designed for browser apps; keep RLS enabled and never put a secret/service-role key in this file.
@@ -21,7 +21,7 @@ The site is configured to use the new, separate Descanso Supabase project URL an
 6. In Supabase, open **Authentication → URL Configuration**. Set **Site URL** to the deployed website's base URL, and add the deployed page URL to **Redirect URLs** (the same origin and path used to open `index.html`). The website requests password-recovery redirects back to that page with `?admin-reset=1`; Supabase must allow the page URL. For local testing, also allow the local development URL you use (for example `http://localhost:5500/**`).
 7. In **Authentication → Email Templates → Reset Password**, keep the reset link pointing to the redirect destination. If you have customized the template to use `{{ .SiteURL }}`, change it to `{{ .RedirectTo }}` so the recovery email honors the website's requested return URL.
 8. Test **Admin → Forgot password?** while online. Open the email and click its confirmation link in the same browser/device where the site is deployed. The new-password fields appear only after Supabase confirms the recovery session. After updating, sign in with the new password.
-9. Test offline by loading the site once online, then disconnecting. Changes made in the admin editor are stored locally; after reconnecting, keep the site open briefly for synchronization.
+9. Website information requires an internet connection and is always read from Supabase. Only the visitor's preferred theme is saved on that device; admin edits are never queued or stored locally.
 
 ### Security model
 - Visitors can read the public website content.
@@ -38,7 +38,7 @@ Open Admin → sign in → Food and drinks menu. Each food item now has its own 
 ## Notes / limitations
 - Menu photos are compressed to JPEG in memory and uploaded directly to Supabase Storage. The local cache and shared content row retain only their URLs, not the image bytes. Uploading requires an internet connection and an administrator session.
 - Offline access requires a secure HTTPS host (or localhost) and one successful online visit to install/cache the app shell.
-- The Supabase JavaScript client and Google Fonts are loaded from their CDNs. The main website layout and saved local content remain available offline after first use, but cloud sign-in/sync and external fonts require internet.
+- The Supabase JavaScript client and Google Fonts are loaded from their CDNs. The main website layout remains available offline after first use, but official content is not cached locally, but cloud sign-in/sync and external fonts require internet.
 - This starter sync uses one shared content record. Avoid editing the same content simultaneously on multiple devices; the latest successful save wins.
 - This project has not been connected to or tested against your live Supabase project from this environment. Run the SQL and test sign-in, public read, admin update, and offline sync before publishing.
 

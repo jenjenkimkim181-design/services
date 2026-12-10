@@ -1,6 +1,7 @@
 (() => {
-const STORAGE_KEY='descanso-site-content-v1', THEME_KEY='descanso-site-theme-v1', THEME_VERSION_KEY='descanso-site-theme-version-v1', PENDING_KEY='descanso-site-pending-v1';
+const THEME_KEY='descanso-site-theme-v1', THEME_VERSION_KEY='descanso-site-theme-version-v1';
 const THEMES=Array.isArray(window.DESCANSO_THEMES)?window.DESCANSO_THEMES:[];
+storageRemove('descanso-site-content-v1');storageRemove('descanso-site-pending-v1');
 const defaults={
  cafeName:'Descanso Comida • Cafe',
  intro:'A welcoming venue, thoughtful details, and delicious food for the celebrations you’ll remember.',
@@ -18,15 +19,13 @@ const defaults={
  },
  galleryCount:48,venueCapacity:100,menuImages:{},menuDescriptions:{}
 };
-let content=readLocal();content.menuImages=content.menuImages||{};content.menuDescriptions=content.menuDescriptions||{};let supa=null, session=null, recoveryMode=false, activeCategory=Object.keys(content.menu||{})[0]||'', galleryShown=12, activeGallery='event';
+let content=clone(defaults);content.menuImages=content.menuImages||{};content.menuDescriptions=content.menuDescriptions||{};let supa=null, session=null, recoveryMode=false, activeCategory=Object.keys(content.menu||{})[0]||'';
 const $=id=>document.getElementById(id);
-// Local browser storage is an optional cache, never a prerequisite for cloud access.
+// Local browser storage is used only for the visitor's preferred theme.
 function storageGet(key){try{return window.localStorage.getItem(key)}catch(error){console.warn('Local storage read unavailable:',error);return null}}
 function storageSet(key,value){try{window.localStorage.setItem(key,value);return true}catch(error){console.warn('Local storage write unavailable:',error);return false}}
 function storageRemove(key){try{window.localStorage.removeItem(key);return true}catch(error){console.warn('Local storage cleanup unavailable:',error);return false}}
 function clone(x){return JSON.parse(JSON.stringify(x))}
-function readLocal(){try{return JSON.parse(storageGet(STORAGE_KEY))||clone(defaults)}catch{return clone(defaults)}}
-function saveLocal(){const saved=storageSet(STORAGE_KEY,JSON.stringify(content));if(saved)storageSet(PENDING_KEY,'1');return saved}
 function toast(msg){const t=$('toast');t.textContent=msg;t.classList.add('show');setTimeout(()=>t.classList.remove('show'),2600)}
 function status(msg,good=true){$('syncStatus').innerHTML=`<span class="dot" style="background:${good?'#78916c':'#c28b55'}"></span><span>${msg}</span>`}
 function escapeHTML(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
@@ -129,48 +128,39 @@ function activateDishFromEvent(e){
  e.preventDefault();openDishDescription(dish.dataset.dishName||dish.querySelector('figcaption,span')?.textContent||'');
 }
 
-// Each portfolio checks the 1–200 JPG range and keeps only files that load successfully.
-const GALLERY_PORTFOLIOS={
- event:{folder:'event-gallery',label:'Event Gallery'},
- halloween:{folder:'halloween',label:'Halloween'}
-};
-const galleryPhotoCache={event:null,halloween:null};
-async function getGalleryPhotos(key){
- if(galleryPhotoCache[key])return galleryPhotoCache[key];
- const folder=GALLERY_PORTFOLIOS[key].folder;
- const checks=Array.from({length:200},(_,i)=>new Promise(resolve=>{
+// Discover only real image files in each GitHub folder. Both .jpg and .JPG are supported.
+const portfolioState={event:{photos:[],shown:12},halloween:{photos:[],shown:12}};
+function loadPortfolioImage(folder,number){
+ return new Promise(resolve=>{
   const image=new Image();
-  image.onload=()=>resolve({number:i+1,src:`${folder}/${i+1}.jpg`});
-  image.onerror=()=>resolve(null);
-  image.src=`${folder}/${i+1}.jpg`;
- }));
- const results=await Promise.all(checks);
- galleryPhotoCache[key]=results.filter(Boolean);
- return galleryPhotoCache[key];
+  const base=`${folder}/${number}`;
+  image.alt=folder==='halloween'?'Halloween event photo':'Descanso event gallery photo';
+  image.loading='eager';
+  image.onload=()=>resolve({number,src:image.src});
+  image.onerror=()=>{
+   if(!image.dataset.uppercaseTried){image.dataset.uppercaseTried='1';image.src=base+'.JPG';}
+   else resolve(null);
+  };
+  image.src=base+'.jpg';
+ });
 }
-async function renderGallery(){
- const grid=$('galleryGrid'),button=$('loadMore'),label=$('galleryCountLabel');
- const key=activeGallery,portfolio=GALLERY_PORTFOLIOS[key];
- $('eventGalleryTab').classList.toggle('active',key==='event');
- $('halloweenGalleryTab').classList.toggle('active',key==='halloween');
- $('eventGalleryTab').setAttribute('aria-selected',String(key==='event'));
- $('halloweenGalleryTab').setAttribute('aria-selected',String(key==='halloween'));
- grid.innerHTML='<p class="gallery-loading">Loading photos…</p>';
- button.hidden=true;
- const photos=await getGalleryPhotos(key);
- if(key!==activeGallery)return;
- const visible=photos.slice(0,galleryShown);
- grid.innerHTML=visible.map(photo=>`<div class="gallery-tile"><img src="${photo.src}" alt="${portfolio.label} photo ${photo.number}" loading="lazy"></div>`).join('');
- label.textContent=photos.length?`${visible.length} of ${photos.length} photos`:'No photos have been uploaded yet.';
- button.hidden=visible.length>=photos.length;
+async function discoverPortfolio(folder,key,gridId,buttonId){
+ const results=await Promise.all(Array.from({length:200},(_,i)=>loadPortfolioImage(folder,i+1)));
+ portfolioState[key].photos=results.filter(Boolean);
+ renderPortfolio(key,gridId,buttonId);
 }
-function switchGallery(key){
- if(!GALLERY_PORTFOLIOS[key]||activeGallery===key)return;
- activeGallery=key;
- galleryShown=12;
- renderGallery();
+function renderPortfolio(key,gridId,buttonId){
+ const state=portfolioState[key],grid=$(gridId),button=$(buttonId);
+ const photos=state.photos.slice(0,state.shown);
+ grid.innerHTML=photos.map(photo=>`<div class="gallery-tile"><img src="${photo.src}" alt="${key==='halloween'?'Halloween event photo':'Descanso event gallery photo'} ${photo.number}" loading="lazy"></div>`).join('');
+ button.hidden=state.shown>=state.photos.length||state.photos.length===0;
+ const section=grid.closest('.gallery-section');
+ if(section)section.hidden=state.photos.length===0;
 }
-
+function renderGallery(){
+ discoverPortfolio('event-gallery','event','galleryGrid','loadMore');
+ discoverPortfolio('halloween','halloween','halloweenGalleryGrid','halloweenLoadMore');
+}
 function renderIntroSettings(){
  const name=(content.cafeName||defaults.cafeName).trim();
  const parts=name.split(/\s+/);
@@ -210,7 +200,7 @@ function applyTheme(id,persist=true){const t=themeById(id);const c=t.colors,r=do
  const select=$('themeSelect');if(select)select.value=String(t.id);$('themeName').textContent=t.name;$('themeCollection').textContent=t.collection;$('themeNumber').textContent=t.id===0?'DEFAULT / 51':' '+String(t.id).padStart(2,'0')+' / 50';$('themeSwatches').innerHTML=[c.Header,c.Background,c.Card,c.Accent,c.Soft].map(color=>`<span style="background:${color}"></span>`).join('');if(persist)storageSet(THEME_KEY,String(t.id));}
 function currentAdminThemeVersion(){return content.adminThemeVersion||'initial'}
 function syncThemeFromCloud(){const version=currentAdminThemeVersion();const seen=storageGet(THEME_VERSION_KEY);if(seen!==version){storageSet(THEME_KEY,String(Number(content.adminThemeId)||0));storageSet(THEME_VERSION_KEY,version);applyTheme(content.adminThemeId||0,false);return}const local=storageGet(THEME_KEY);applyTheme(local===null?(content.adminThemeId||0):Number(local),false)}
-async function publishGlobalTheme(id){if(!session||!supa){toast('Only the administrator can publish the website theme.');return}content.adminThemeId=Number(id);content.adminThemeVersion=new Date().toISOString();storageSet(THEME_KEY,String(id));storageSet(THEME_VERSION_KEY,content.adminThemeVersion);applyTheme(id,false);const {error}=await supa.from('descanso_site').update({content,updated_at:new Date().toISOString()}).eq('id',1);if(error){status('Could not publish the global theme',false);toast('Theme was not published. Please try again.');console.error(error);return}storageSet(STORAGE_KEY,JSON.stringify(content));toast('Official theme updated for all visitors.');}
+async function publishGlobalTheme(id){if(!session||!supa){toast('Only the administrator can publish the website theme.');return}content.adminThemeId=Number(id);content.adminThemeVersion=new Date().toISOString();storageSet(THEME_KEY,String(id));storageSet(THEME_VERSION_KEY,content.adminThemeVersion);applyTheme(id,false);const {error}=await supa.from('descanso_site').update({content,updated_at:new Date().toISOString()}).eq('id',1);if(error){status('Could not publish the global theme',false);toast('Theme was not published. Please try again.');console.error(error);return}toast('Official theme updated for all visitors.');}
 function setupThemes(){const select=$('themeSelect');if(!select)return;select.innerHTML=`<option value="0">00 · Black &amp; White — Default</option>`+THEMES.map(t=>`<option value="${t.id}">${String(t.id).padStart(2,'0')} · ${escapeHTML(t.name)} — ${escapeHTML(t.collection)}</option>`).join('');const stored=storageGet(THEME_KEY);const saved=stored===null?(content.adminThemeId||0):Number(stored);applyTheme(saved,false);select.addEventListener('change',()=>applyTheme(select.value,false));$('themeOpen').addEventListener('click',()=>$('themeModal').hidden=false);$('themeClose').addEventListener('click',()=>$('themeModal').hidden=true);$('themeModal').addEventListener('click',e=>{if(e.target===$('themeModal'))$('themeModal').hidden=true});$('applyTheme').addEventListener('click',()=>{applyTheme(select.value,true);storageSet(THEME_VERSION_KEY,currentAdminThemeVersion());$('themeModal').hidden=true;toast('Your personal theme is saved on this device.')});$('resetTheme').addEventListener('click',()=>{const official=content.adminThemeId||0;applyTheme(official,true);storageSet(THEME_VERSION_KEY,currentAdminThemeVersion());toast('Official website theme restored on this device.')});const publish=$('publishGlobalTheme');if(publish)publish.addEventListener('click',async()=>{await publishGlobalTheme(select.value);$('themeModal').hidden=true});} 
 async function ensureSupabaseLibrary(){
  if(window.supabase?.createClient)return;
@@ -242,20 +232,19 @@ async function connectCloud(){
  supa.channel('descanso-site-theme-sync').on('postgres_changes',{event:'UPDATE',schema:'public',table:'descanso_site',filter:'id=eq.1'},()=>pullCloud()).subscribe();
 }
 async function pullCloud(){
- if(!supa||!navigator.onLine)return;
- status('Checking cloud…');
+ if(!supa||!navigator.onLine){status('Cloud unavailable · connect to the internet',false);return false}
+ status('Loading official website content…');
  const {data,error}=await supa.from('descanso_site').select('content').eq('id',1).maybeSingle();
- if(error){status('Local mode · cloud setup needed',false);return}
+ if(error){status('Cloud content could not be loaded · check Supabase setup and permissions',false);console.error('Cloud content read failed:',error);return false}
  if(data?.content&&Object.keys(data.content).length){
-  if(storageGet(PENDING_KEY)==='1'){await pushCloud();return}
-  content={...clone(defaults),...data.content};content.menuImages=content.menuImages||{};content.menuDescriptions=content.menuDescriptions||{};activeCategory=Object.keys(content.menu||{})[0]||'';const cached=storageSet(STORAGE_KEY,JSON.stringify(content));syncThemeFromCloud();render();status(cached?'Cloud content loaded':'Cloud content loaded · local cache unavailable');
- }else status('Cloud ready · publish initial content after setup');
-}
-async function pushCloud(){
- if(!supa||!session||!navigator.onLine){status('Saved on this device · waiting for connection',false);return false}
- const {error}=await supa.from('descanso_site').update({content,updated_at:new Date().toISOString()}).eq('id',1);
- if(error){status('Saved locally · cloud sync needs attention',false);console.error(error);return false}
- storageRemove(PENDING_KEY);status('All changes synced');toast('Changes saved and synced to cloud.');return true;
+  content={...clone(defaults),...data.content};
+  content.menuImages=content.menuImages||{};content.menuDescriptions=content.menuDescriptions||{};
+  activeCategory=Object.keys(content.menu||{})[0]||'';
+  syncThemeFromCloud();render();status('Official website content loaded from cloud');
+  return true;
+ }
+ status('Cloud connected · no published website content found',false);
+ return false;
 }
 const IMAGE_BUCKET='menu-images';
 async function uploadMenuImageBlob(blob,category,item){
@@ -297,7 +286,7 @@ async function login(){
  const {data,error}=await supa.auth.signInWithPassword({email:$('adminEmail').value.trim(),password:$('adminPassword').value});
  if(error){$('loginMessage').textContent='We could not sign you in. Please check your email and password.';return}
  session=data.session;updateAdminView();$('loginMessage').textContent='';
- if(storageGet(PENDING_KEY)==='1')await pushCloud();
+ await pullCloud();
 }
 async function sendPasswordRecovery(){
  const email=$('recoveryEmail').value.trim();$('recoveryMessage').textContent='';
@@ -342,6 +331,8 @@ function collectAdminEditor(){
  return {...clone(content),cafeName:$('editCafeName').value.trim()||defaults.cafeName,intro:$('editIntro').value.trim(),venueCapacity,packages,menu,menuImages,menuDescriptions};
 }
 async function saveEditor(){
+ if(!supa||!session){$('saveMessage').textContent='Please sign in as administrator and connect to the cloud before saving. Website information is never saved only on this device.';return}
+ if(!navigator.onLine){$('saveMessage').textContent='You are offline. Reconnect before saving changes to the official website.';return}
  const next=collectAdminEditor();
  if(!next.packages.length){$('saveMessage').textContent='Please keep at least one event package.';return}
  if(!Object.keys(next.menu).length){$('saveMessage').textContent='Please keep at least one menu category.';return}
@@ -351,20 +342,11 @@ async function saveEditor(){
    $('saveMessage').textContent='Moving existing photos to cloud storage…';
    await migrateEmbeddedMenuImages(next.menuImages);
   }
- }catch(error){console.error('Legacy photo migration failed:',error);$('saveMessage').textContent='A photo could not be moved to cloud storage: '+(error.message||'Please check the connection and try again.');return}
- content=next;
- const locallyCached=saveLocal();
- render();
- if(navigator.onLine&&session){
-  const synced=await pushCloud();
-  $('saveMessage').textContent=synced?'Your changes were saved to the cloud.':'Cloud sync did not complete. Please check the connection and try again.';
- }else if(locallyCached){
-  $('saveMessage').textContent='Your changes are saved on this device and will sync when online.';
-  status('Saved locally · will sync when online',false);
- }else{
-  $('saveMessage').textContent='This browser has no space for an offline copy. Connect to the internet and sign in so changes can be saved directly to the cloud.';
-  status('Local cache full · cloud sync required',false);
- }
+  $('saveMessage').textContent='Saving official website content to cloud…';
+  const {error}=await supa.from('descanso_site').update({content:next,updated_at:new Date().toISOString()}).eq('id',1);
+  if(error)throw error;
+  content=next;render();$('saveMessage').textContent='Your changes were saved to the official cloud website.';status('Official website changes synced');toast('Website changes saved to cloud.');
+ }catch(error){console.error('Cloud save failed:',error);$('saveMessage').textContent='Cloud save failed. Your changes were not saved. '+(error.message||'Please check your connection and Supabase permissions.');status('Cloud save failed · no local copy was saved',false)}
 }
 function renumberMenuItems(card){[...card.querySelectorAll('.menu-item-editor')].forEach((row,index)=>{const heading=row.querySelector('.menu-food-heading strong');if(heading)heading.textContent=`Dish ${index+1}`})}
 function addFoodItem(card){const list=card.querySelector('.menu-item-editor-list');const row=document.createElement('article');row.className='menu-item-editor';row.innerHTML=`<div class="menu-food-heading"><strong>Dish ${list.querySelectorAll('.menu-item-editor').length+1}</strong><button type="button" class="text-link remove-menu-item">Remove food</button></div><div class="menu-food-fields"><label class="menu-food-name-field">Food name<input class="menu-item-name" placeholder="Enter food name"></label><label class="menu-food-photo-field">Food photo<input class="menu-item-image" type="file" accept="image/*"><span class="field-note">No photo uploaded yet · choose an image for this dish</span></label><label class="menu-item-description">Food description <span class="field-note">Write the actual ingredients, flavor, or details visitors should know.</span><textarea class="menu-item-description-input" rows="3" placeholder="Example: Tender pork simmered in a rich tomato sauce with potatoes, carrots, and bell peppers."></textarea></label></div>`;list.appendChild(row);renumberMenuItems(card)}
@@ -438,12 +420,11 @@ $('menuEditor').addEventListener('change',async e=>{
  }finally{input.disabled=false}
 });
 $('logoutButton').addEventListener('click',async()=>{if(supa)await supa.auth.signOut();session=null;updateAdminView()});
-$('loadMore').addEventListener('click',()=>{galleryShown+=12;renderGallery()});
- $('eventGalleryTab').addEventListener('click',()=>switchGallery('event'));
- $('halloweenGalleryTab').addEventListener('click',()=>switchGallery('halloween'));
-window.addEventListener('online',async()=>{status('Back online');if(session&&storageGet(PENDING_KEY)==='1')await pushCloud();else await pullCloud()});
-window.addEventListener('offline',()=>status('Offline · local content available',false));
-setupThemes();render();status(navigator.onLine?'Starting…':'Offline · local content available',navigator.onLine);
+$('loadMore').addEventListener('click',()=>{portfolioState.event.shown+=12;renderPortfolio('event','galleryGrid','loadMore')});
+$('halloweenLoadMore').addEventListener('click',()=>{portfolioState.halloween.shown+=12;renderPortfolio('halloween','halloweenGalleryGrid','halloweenLoadMore')});
+window.addEventListener('online',async()=>{status('Back online');await pullCloud()});
+window.addEventListener('offline',()=>status('Offline · official content requires an internet connection',false));
+setupThemes();render();status(navigator.onLine?'Starting…':'Offline · official content requires an internet connection',navigator.onLine);
 connectCloud().catch(e=>{console.error('Cloud initialization failed:',e);status('Local mode · cloud unavailable: '+(e.message||'check connection'),false)});
 if('serviceWorker'in navigator)window.addEventListener('load',()=>navigator.serviceWorker.register('./service-worker.js').catch(console.warn));
 })();
