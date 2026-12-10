@@ -129,30 +129,84 @@ function activateDishFromEvent(e){
  e.preventDefault();openDishDescription(dish.dataset.dishName||dish.querySelector('figcaption,span')?.textContent||'');
 }
 
-// Each portfolio checks numbered JPG files and supports both .jpg and .JPG.
+// Both portfolios use the same bounded, retrying numbered-photo detector.
 const GALLERY_PORTFOLIOS={
  event:{folder:'event-gallery',label:'Event Gallery'},
  halloween:{folder:'halloween',label:'Halloween'}
 };
 const galleryPhotoCache={event:null,halloween:null};
-async function getGalleryPhotos(key){
- if(galleryPhotoCache[key])return galleryPhotoCache[key];
- const folder=GALLERY_PORTFOLIOS[key].folder;
- const findPhoto=(number,extensions=['.jpg','.JPG'])=>new Promise(resolve=>{
-  const tryExtension=index=>{
-   if(index>=extensions.length){resolve(null);return;}
-   const src=`${folder}/${number}${extensions[index]}`;
-   const image=new Image();
-   image.onload=()=>resolve({number,src});
-   image.onerror=()=>tryExtension(index+1);
-   image.src=src;
+const galleryPhotoPending={event:null,halloween:null};
+const GALLERY_SCAN_LIMIT=200;
+const GALLERY_SCAN_CONCURRENCY=8;
+const GALLERY_IMAGE_TIMEOUT=12000;
+
+function checkGalleryImage(src){
+ return new Promise(resolve=>{
+  const image=new Image();
+  let settled=false;
+  const finish=found=>{
+   if(settled)return;
+   settled=true;
+   clearTimeout(timeout);
+   image.onload=null;
+   image.onerror=null;
+   resolve(found?src:null);
   };
-  tryExtension(0);
+  const timeout=setTimeout(()=>finish(false),GALLERY_IMAGE_TIMEOUT);
+  image.onload=()=>finish(true);
+  image.onerror=()=>finish(false);
+  image.src=src;
  });
- const checks=Array.from({length:200},(_,i)=>findPhoto(i+1));
- const results=await Promise.all(checks);
- galleryPhotoCache[key]=results.filter(Boolean);
- return galleryPhotoCache[key];
+}
+async function findGalleryPhoto(folder,number){
+ for(const extension of ['.jpg','.JPG']){
+  const src=`${folder}/${number}${extension}`;
+  if(await checkGalleryImage(src))return {number,src};
+  // Retry with a unique query string to avoid reusing a cached transient failure.
+  const retrySrc=`${src}?galleryRetry=${Date.now()}-${number}`;
+  if(await checkGalleryImage(retrySrc))return {number,src};
+ }
+ return null;
+}
+async function scanGalleryFolder(folder){
+ const found=[];
+ let nextNumber=1;
+ const worker=async()=>{
+  while(true){
+   const number=nextNumber++;
+   if(number>GALLERY_SCAN_LIMIT)return;
+   const photo=await findGalleryPhoto(folder,number);
+   if(photo)found.push(photo);
+  }
+ };
+ await Promise.all(Array.from(
+  {length:GALLERY_SCAN_CONCURRENCY},
+  ()=>worker()
+ ));
+ return found.sort((a,b)=>a.number-b.number);
+}
+async function getGalleryPhotos(key){
+ if(!GALLERY_PORTFOLIOS[key])return [];
+ if(galleryPhotoCache[key]?.length)return galleryPhotoCache[key];
+ if(galleryPhotoPending[key])return galleryPhotoPending[key];
+
+ galleryPhotoPending[key]=(async()=>{
+  const folder=GALLERY_PORTFOLIOS[key].folder;
+  let photos=await scanGalleryFolder(folder);
+  // A completely empty scan is treated as potentially temporary, not as a cached result.
+  if(!photos.length){
+   await new Promise(resolve=>setTimeout(resolve,700));
+   photos=await scanGalleryFolder(folder);
+  }
+  if(photos.length)galleryPhotoCache[key]=photos;
+  return photos;
+ })();
+
+ try{
+  return await galleryPhotoPending[key];
+ }finally{
+  galleryPhotoPending[key]=null;
+ }
 }
 async function renderGallery(){
  const grid=$('galleryGrid'),button=$('loadMore'),label=$('galleryCountLabel');
